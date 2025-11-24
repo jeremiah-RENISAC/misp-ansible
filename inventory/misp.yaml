@@ -1,0 +1,135 @@
+all:
+  hosts:
+    localhost:
+      ansible_connection: local
+  vars:
+    instance_data:
+      sandbox:
+        base_url: "https://ri-misp.apps-snd.iu.edu"
+        api_headers:
+          Authorization: "{{ misp_api_key_sandbox }}"
+          Accept: "application/json"
+          Content-Type: "application/json"
+      test:
+        base_url: "https://ri-misp.apps-test.iu.edu"
+        api_headers:
+          Authorization: "{{ misp_api_key_test }}"
+          Accept: "application/json"
+          Content-Type: "application/json"
+      prod:
+        base_url: ""
+        api_headers:
+          Authorization: "{{ misp_api_key_prod }}"
+          Accept: "application/json"
+          Content-Type: "application/json"
+    ORGANIZATIONS:
+      - name: REN-ISAC
+        description: Research and Education Networks Information Sharing and Analysis Center
+        type: Owner
+        contacts: info@ren-isac.net
+        restricted_to_domain:
+          - iu.edu
+          - ren-isac.net
+        local: true
+      - name: COMMUNITY
+        description: Default Org for OPS Members
+        type: Default
+        contacts: info@ren-isac.net
+        local: true
+      - name: Duke
+        description: Duke University
+        type: Default
+        local: true
+        restricted_to_domain:
+          - duke.edu
+      - name: Stanford
+        description: Stanford University
+        type: Default
+        local: true
+        restricted_to_domain:
+          - stanford.edu
+    TAXONOMIES:
+      TLP: 145
+      PAP: 5
+    WARNING_LISTS:
+      vendor_blocks: [1, 3, 4, 6, 9, 14, 27, 28, 30, 31, 33, 34, 35, 38, 40, 42, 47, 49, 61, 62, 63, 85, 90, 91]
+      standards_reserved: [26, 27, 36, 54, 60, 65, 66, 67, 68, 69, 79]
+      top_x: [10, 12, 32]
+      scanners: [8, 76, 77]
+    SETTINGS:
+      Enrichment:
+        Plugin.Enrichment_hover_enable: true
+        Plugin.Enrichment_hover_popover_only: true
+        Plugin.Enrichment_geoip_asn_enabled: true
+        Plugin.Enrichment_geoip_asn_local_geolite_db: /geoip/GeoLite2-ASN.mmdb
+        Plugin.Enrichment_geoip_country_enabled: true
+        Plugin.Enrichment_geoip_country_local_geolite_db: /geoip/GeoLite2-Country.mmdb
+        Plugin.Enrichment_geoip_city_enabled: true
+        Plugin.Enrichment_geoip_city_local_geolite_db: /geoip/GeoLite2-City.mmdb
+        Plugin.Enrichment_greynoise_enabled: true
+        Plugin.Enrichment_greynoise_restrict: REN-ISAC
+        Plugin.Enrichment_greynoise_api_key: "{{ api_key_greynoise }}"
+        Plugin.Enrichment_greynoise_api_type: enterprise
+        Plugin.Enrichment_virustotal_public_enabled: true
+        Plugin.Enrichment_virustotal_public_restrict: REN-ISAC
+        Plugin.Enrichment_virustotal_public_apikey: "{{ api_key_virustotal }}"
+        Plugin.Enrichment_virustotal_public_proxy_host: "http://156.56.18.228"
+        Plugin.Enrichment_virustotal_public_proxy_port: "8443"
+      Import:
+        Plugin.Import_url_import_enabled: true
+    FEEDS:
+      ENABLE_FEEDS:
+        - name: "Tor exit nodes"
+        - name: "Phishtank online valid phishing"
+        - name: "Threatfox"
+        - name: "MalwareBazaar"
+        - name: "URLhaus"
+        - name: "Threatview.io - OSINT Threat Feed"
+        - name: "Threatview.io - C2 Hunt Feed"
+        - name: "Threatview.io - IP Blocklist"
+        - name: "Threatview.io - Domain Blocklist"
+        - name: "Threatview.io - MD5 Hash Blocklist"
+        - name: "Threatview.io - URL Blocklist"
+        - name: "Threatview.io - SHA File Hash Blocklist"
+      CACHE_FEEDS:
+        - name: "CIRCL OSINT Feed"
+          rules: { 
+            tags: { OR: [], NOT: [] }, 
+            orgs: { OR: [], NOT: [] }, 
+            url_params: '{"timestamp":"30d"}' }
+        - name: "The Botvrij.eu Data"
+        - name: "DigitalSide Threat-Intel OSINT Feed"
+        - name: "List of malicious domains in Poland"
+        - name: "Rösti - Repackaged Öpen Source Threat Intelligence"
+      CUSTOM_FEEDS:
+        - name: GreyNoise Feed
+          provider: GreyNoise
+          url: "/var/www/MISP/app/feed-data/greynoise/"
+          enabled: true
+          distribution: "1"
+          source_format: misp
+          input_source: local
+        - name: Duke Bad Actors 7d
+          provider: Duke University
+          url: "https://intel.security.duke.edu/feeds/duke_badactors_7d.csv"
+          enabled: true
+          distribution: "1"
+          source_format: csv
+          input_source: network
+          headers: "{{ auth_header_duke }}"
+        #- name: Member Feed
+          #provider: REN-ISAC Member
+          #url: "https://bhr.security.ncsa.illinois.edu/bhr/list.csv"
+          #enabled: true
+          #distribution: "1"
+          #source_format: csv
+          #input_source: network
+          #headers: "{{ auth_header_partner6 }}"
+        #- name: Berkeley Aggressive Scanners Feed
+          #provider: Berkeley
+          #url: "https://api.security.berkeley.edu/api/aggressive_ips"
+          #enabled: true
+          #distribution: "1"
+          #source_format: csv
+          #input_source: network
+          #headers: "{{ auth_header_partner7 }}"

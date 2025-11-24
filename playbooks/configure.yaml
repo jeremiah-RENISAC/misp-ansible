@@ -1,0 +1,256 @@
+#ansible-playbook playbooks/configure.yaml -i inventory/misp.yaml -e instance=sandbox -e @vault/api_keys.enc --vault-password-file vault/vaultpass
+- name: Config Organizations
+  hosts: localhost
+  gather_facts: no
+  tasks:
+    - name: Get Current Orgs
+      ansible.builtin.uri:
+        url: "{{ instance_data[instance]['base_url'] }}/organisations"
+        method: GET
+        headers: "{{ instance_data[instance]['api_headers'] }}"
+        return_content: yes
+        validate_certs: no
+      register: org_result
+    
+    - name: Parse Orgs json
+      set_fact:
+        org_result_parsed: "{{ org_result.content | from_json }}"
+
+    - name: Build org id lookup table
+      set_fact:
+        org_lookup: >-
+          {{
+            dict(
+              (org_result_parsed | map(attribute='Organisation') | map(attribute='name'))
+              | zip(org_result_parsed | map(attribute='Organisation') | map(attribute='id'))
+            )
+          }}
+
+    - name: Configure Orgs
+      ansible.builtin.uri:
+        url: "{{ instance_data[instance]['base_url'] }}/admin/organisations/edit/{{ org_lookup[org.name] }}"
+        method: POST
+        headers: "{{ instance_data[instance]['api_headers'] }}"
+        body:
+          "Organisation":
+            name: "{{ org.name }}"
+            description: "{{ org.description }}"
+            type: "{{ org.type | default(omit) }}"
+            local: "{{ org.local | default(true) | lower }}"
+            contacts: "{{ org.contacts | default(omit) }}"
+            restricted_to_domain: "{{ org.restricted_to_domain | default(omit) }}"
+        body_format: json
+        return_content: yes
+        validate_certs: no
+      loop: "{{ ORGANIZATIONS }}"
+      loop_control:
+        loop_var: org
+      register: config_result
+      when: "org.name in (org_result_parsed | map(attribute='Organisation') |  map(attribute='name') | list)"
+
+    - name: Add Missing Orgs
+      ansible.builtin.uri:
+        url: "{{ instance_data[instance]['base_url'] }}/admin/organisations/add"
+        method: POST
+        headers: "{{ instance_data[instance]['api_headers'] }}"
+        body:
+          "Organisation":
+            name: "{{ org.name }}"
+            description: "{{ org.description }}"
+            type: "{{ org.type | default(omit) }}"
+            local: "{{ org.local | default(true) | lower }}"
+            contacts: "{{ org.contacts | default(omit) }}"
+            restricted_to_domain: "{{ org.restricted_to_domain | default(omit) }}"
+        body_format: json
+        return_content: yes
+        validate_certs: no
+      loop: "{{ ORGANIZATIONS }}"
+      loop_control:
+        loop_var: org
+      register: config_result
+      when: "org.name not in (org_result_parsed | map(attribute='Organisation') |  map(attribute='name') | list)"
+
+- name: Configure Taxonomies
+  hosts: localhost
+  gather_facts: no
+  tasks:
+    # Enable Taxonomies
+    - name: Enable taxonomies
+      ansible.builtin.uri:
+        url: "{{ instance_data[instance]['base_url'] }}/taxonomies/enable/{{ item }}"
+        method: POST
+        headers: "{{ instance_data[instance]['api_headers'] }}"
+        body: "{}"
+        body_format: json
+        return_content: yes
+        validate_certs: no
+      loop: "{{ TAXONOMIES.values() }}"
+
+- name: Configure Warning Lists
+  hosts: localhost
+  gather_facts: no
+  tasks:
+    - name: Enable warning list groups
+      ansible.builtin.uri:
+        url: "{{ instance_data[instance]['base_url'] }}/warninglists/toggleEnable"
+        method: POST
+        headers: "{{ instance_data[instance]['api_headers'] }}"
+        body_format: json
+        body:
+          id: "{{ item }}"
+          enabled: true
+        return_content: yes
+        timeout: 300
+        validate_certs: no
+      loop: "{{ WARNING_LISTS.values() }}"
+
+- name: Configure Server Settings
+  hosts: localhost
+  gather_facts: no
+  vars:
+  tasks:
+    # Configure Server Settings
+    - name: Configure server settings
+      ansible.builtin.uri:
+        url: "{{ instance_data[instance]['base_url'] }}/servers/serverSettingsEdit/{{ item.key }}"
+        method: POST
+        headers: "{{ instance_data[instance]['api_headers'] }}"
+        body: "{{ {'value': item.value} | to_json }}"
+        body_format: json
+        return_content: yes
+        validate_certs: no
+      loop: "{{ SETTINGS | dict2items | map(attribute='value') | map('dict2items') | list | flatten }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+- name: Configure Feeds
+  hosts: localhost
+  gather_facts: no
+  tasks:
+    # Get current feeds
+    - name: Get current feeds
+      ansible.builtin.uri:
+        url: "{{ instance_data[instance]['base_url'] }}/feeds"
+        method: GET
+        headers: "{{ instance_data[instance]['api_headers'] }}"
+        return_content: yes
+        validate_certs: no
+      register: current_feeds_result
+
+    - name: Parse current feeds
+      set_fact:
+        current_feeds_parsed: "{{ current_feeds_result.content | from_json }}"
+
+    - name: Build feed id lookup table
+      set_fact:
+        feed_lookup: >-
+          {{
+            dict(
+              (current_feeds_parsed | map(attribute='Feed') | map(attribute='name'))
+              | zip(current_feeds_parsed | map(attribute='Feed') | map(attribute='id'))
+            )
+          }}
+    
+    - name: Configure import feeds
+      ansible.builtin.uri:
+        url: "{{ instance_data[instance]['base_url'] }}/feeds/edit/{{ feed_lookup[feed.name] }}"
+        method: POST
+        headers: "{{ instance_data[instance]['api_headers'] }}"
+        body:
+          enabled: true
+          caching_enabled: true
+          lookup_visible: true
+          distribution: "1"
+          publish: true
+          rules: >-
+            {{ (feed.rules 
+              | default({
+                'tags': {'OR': [], 'NOT': []}, 
+                'orgs': {'OR': [], 'NOT': []}, 
+                'url_params': '{"timestamp":"7d"}'}))
+              | to_json }}
+        body_format: json
+        return_content: yes
+        validate_certs: no
+      loop: "{{ FEEDS.ENABLE_FEEDS }}"
+      loop_control:
+        loop_var: feed
+      when: feed.name in feed_lookup
+
+    - name: Configure cache feeds
+      ansible.builtin.uri:
+        url: "{{ instance_data[instance]['base_url'] }}/feeds/edit/{{ feed_lookup[feed.name] }}"
+        method: POST
+        headers: "{{ instance_data[instance]['api_headers'] }}"
+        body:
+          enabled: false
+          caching_enabled: true
+          lookup_visible: true
+          distribution: "1"
+          publish: true
+          rules: >-
+            {{ (feed.rules 
+              | default({
+                'tags': {'OR': [], 'NOT': []}, 
+                'orgs': {'OR': [], 'NOT': []}, 
+                'url_params': '{"timestamp":"30d"}'}))
+              | to_json }}
+        body_format: json
+        return_content: yes
+        validate_certs: no
+      loop: "{{ FEEDS.CACHE_FEEDS }}"
+      loop_control:
+        loop_var: feed
+      when: feed.name in feed_lookup
+
+    - name: Enable / Update custom feeds
+      ansible.builtin.uri:
+        url: "{{ instance_data[instance]['base_url'] }}/feeds/edit/{{ feed_lookup[feed.name] }}"
+        method: POST
+        headers: "{{ instance_data[instance]['api_headers'] }}"
+        body:
+          provider: "{{ feed.provider }}"
+          url: "{{ feed.url }}"
+          enabled: "{{ feed.enabled | default('true') | bool }}"
+          caching_enabled: true
+          lookup_visible: true
+          distribution: "{{ feed.distribution | default('1') }}"
+          source_format: "{{ feed.source_format | default('misp') }}"
+          publish: true
+          input_source: "{{ feed.input_source | default('local') }}"
+          rules: "{{ feed.rules | default({}) | to_json }}"
+        body_format: json
+        return_content: yes
+        validate_certs: no
+      loop: "{{ FEEDS.CUSTOM_FEEDS }}"
+      loop_control:
+        loop_var: feed
+      when: feed.name in feed_lookup
+
+    - name: Create missing custom feeds
+      ansible.builtin.uri:
+        url: "{{ instance_data[instance]['base_url'] }}/feeds/add"
+        method: POST
+        headers: "{{ instance_data[instance]['api_headers'] }}"
+        body:
+          name: "{{ feed.name }}"
+          provider: "{{ feed.provider }}"
+          url: "{{ feed.url }}"
+          enabled: "{{ feed.enabled | default('true') | bool }}"
+          caching_enabled: true
+          lookup_visible: true
+          distribution: "{{ feed.distribution | default('1') }}"
+          source_format: "{{ feed.source_format | default('misp') }}"
+          publish: true
+          input_source: "{{ feed.input_source | default('local') }}"
+          headers: "{{ feed.headers | default('') }}"
+          rules: "{{ feed.rules | default({}) | to_json }}"
+        body_format: json
+        return_content: yes
+        validate_certs: no
+      loop: "{{ FEEDS.CUSTOM_FEEDS }}"
+      loop_control:
+        loop_var: feed
+      register: config_result
+      when: "feed.name not in (current_feeds_parsed | map(attribute='Feed') | map(attribute='name') | list)"
+      

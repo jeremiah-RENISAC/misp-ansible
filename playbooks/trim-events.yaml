@@ -1,0 +1,59 @@
+#ansible-playbook playbooks/trim-events.yaml -i inventory/misp.yaml -e instance=sandbox -e @vault/api_keys.enc --vault-password-file vault/vaultpass
+- name: Get old events from MISP API by org name
+  hosts: localhost
+  gather_facts: yes
+  vars:
+    org_names:            # Example: override with -e "org_names=['REN-ISAC','EDUCAUSE']"
+      - "abuse.ch"
+    max_age_days: 8
+  tasks:
+    - name: Compute cutoff date on Linux
+      set_fact:
+        cutoff_date: "{{ lookup('pipe', 'date -u -d \"-{{ max_age_days }} days\" +%Y-%m-%d') }}"
+      when: ansible_system == "Linux"
+
+    - name: Compute cutoff date on macOS
+      set_fact:
+        cutoff_date: "{{ lookup('pipe', 'date -u -v -{{ max_age_days }}d +%Y-%m-%d') }}"
+      when: ansible_system == "Darwin"
+
+    - name: Fetch old events for each org
+      ansible.builtin.uri:
+        url: "{{ instance_data[instance]['base_url'] }}/events/index"
+        method: POST
+        headers: "{{ instance_data[instance]['api_headers'] }}"
+        body_format: json
+        body:
+          org: "{{ item }}"
+          searchDateuntil: "{{ cutoff_date }}"
+        return_content: yes
+        validate_certs: no
+      loop: "{{ org_names }}"
+      register: old_events
+
+    - name: Collect old event IDs
+      set_fact:
+        old_event_ids: >-
+          {{ old_events.results
+             | map(attribute='json')
+             | flatten
+             | map(attribute='id')
+             | list }}
+
+    - name: Debug found old events
+      debug:
+        msg: "Old Event IDs: {{ old_event_ids }}"
+
+    - name: Delete events by ID
+      uri:
+        url: "{{ instance_data[instance]['base_url'] }}/events/delete/{{ item }}"
+        method: DELETE
+        headers: "{{ instance_data[instance]['api_headers'] }}"
+        status_code: [200, 404]   # 404 if already deleted
+        validate_certs: no
+      loop: "{{ old_event_ids | default([]) }}"
+      register: delete_results
+
+    - name: Show deletion results
+      debug:
+        var: delete_results
